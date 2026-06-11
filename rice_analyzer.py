@@ -231,6 +231,7 @@ class RiceAnalyzer:
             cat_color = COLOR["medium"]
 
         mode = "Latar Terang (Otsu Inverted)" if selected_method == "Inverted Otsu" else "Latar Gelap (Otsu Standard)"
+        otsu_raw = bin_std if selected_method == "Standard Otsu" else bin_inv
 
         return {
             "category":    category,
@@ -244,6 +245,12 @@ class RiceAnalyzer:
             "binary_img":  cleaned,
             "details":     grain_details,
             "mode":        mode,
+            "gray_img":    gray,
+            "blur_img":    blurred if use_blur else None,
+            "enhanced_img": enhanced if use_clahe else None,
+            "otsu_img":    otsu_raw,
+            "morphed_img": morphed if use_morph else None,
+            "watershed_img": cleaned if use_watershed else None,
         }
 
     def _is_grain_dirty(self, hsv: np.ndarray, mask: np.ndarray) -> bool:
@@ -467,21 +474,34 @@ class RiceAnalyzerApp:
                          bd=0, highlightbackground=COLOR["border"], highlightthickness=1)
         frame.grid(row=0, column=1, sticky="nsew", padx=4)
 
-        # Tab: Original / Hasil Analisis
+        # Tab: Original / Hasil Analisis / Pipeline Steps
         self.tab_var = tk.StringVar(value="original")
         tab_bar = tk.Frame(frame, bg=COLOR["bg_dark"])
         tab_bar.pack(fill="x")
 
-        for val, label in [("original", "Gambar Asli"), ("result", "Hasil Analisis"), ("binary", "Segmentasi")]:
+        self.tab_buttons = {}
+        tabs_config = [
+            ("original", "Gambar Asli"),
+            ("gray", "Grayscale"),
+            ("blur", "Blur"),
+            ("enhanced", "CLAHE"),
+            ("otsu", "Otsu"),
+            ("morphed", "Morfologi"),
+            ("watershed", "Watershed"),
+            ("result", "Hasil Deteksi"),
+        ]
+        for val, label in tabs_config:
+            state = "normal" if val == "original" else "disabled"
             btn = tk.Radiobutton(
                 tab_bar, text=label, variable=self.tab_var, value=val,
                 command=self._switch_tab,
                 font=FONT["small"], bg=COLOR["bg_dark"], fg=COLOR["green_accent"],
                 selectcolor=COLOR["green_primary"], activebackground=COLOR["green_primary"],
-                activeforeground="white", indicatoron=False, padx=12, pady=6,
-                relief="flat", cursor="hand2"
+                activeforeground="white", indicatoron=False, padx=8, pady=6,
+                relief="flat", cursor="hand2", state=state
             )
             btn.pack(side="left")
+            self.tab_buttons[val] = btn
 
         # Canvas gambar
         self.canvas_frame = tk.Frame(frame, bg="#2A2A2A")
@@ -503,6 +523,12 @@ class RiceAnalyzerApp:
         self._img_original = None
         self._img_result   = None
         self._img_binary   = None
+        self._img_gray     = None
+        self._img_blur     = None
+        self._img_enhanced = None
+        self._img_otsu     = None
+        self._img_morphed  = None
+        self._img_watershed_step = None
         self._current_photo= None
 
     # ── Right Panel: Hasil & Statistik ──
@@ -648,6 +674,18 @@ class RiceAnalyzerApp:
             self._img_original = cv2.cvtColor(img_cv, cv2.COLOR_BGR2RGB)
             self._img_result   = None
             self._img_binary   = None
+            self._img_gray     = None
+            self._img_blur     = None
+            self._img_enhanced = None
+            self._img_otsu     = None
+            self._img_morphed  = None
+            self._img_watershed_step = None
+
+            # Disable other tabs until analysis is run
+            for key in ["gray", "blur", "enhanced", "otsu", "morphed", "watershed", "result"]:
+                if key in self.tab_buttons:
+                    self.tab_buttons[key].config(state="disabled")
+
             self.tab_var.set("original")
             self._display_image(self._img_original)
             if hasattr(self, "placeholder_id") and self.placeholder_id is not None:
@@ -699,6 +737,30 @@ class RiceAnalyzerApp:
         # Simpan gambar hasil
         self._img_result = cv2.cvtColor(result["result_img"], cv2.COLOR_BGR2RGB)
         self._img_binary = result["binary_img"]
+        self._img_gray = result.get("gray_img")
+        self._img_blur = result.get("blur_img")
+        self._img_enhanced = result.get("enhanced_img")
+        self._img_otsu = result.get("otsu_img")
+        self._img_morphed = result.get("morphed_img")
+        self._img_watershed_step = result.get("watershed_img")
+
+        # Enable/disable tab buttons based on active pipeline steps
+        for key, img in [
+            ("gray", self._img_gray),
+            ("blur", self._img_blur),
+            ("enhanced", self._img_enhanced),
+            ("otsu", self._img_otsu),
+            ("morphed", self._img_morphed),
+            ("watershed", self._img_watershed_step),
+        ]:
+            if img is not None:
+                self.tab_buttons[key].config(state="normal")
+            else:
+                self.tab_buttons[key].config(state="disabled")
+
+        # Always enable original and result tabs on success
+        self.tab_buttons["original"].config(state="normal")
+        self.tab_buttons["result"].config(state="normal")
 
         # Auto-switch ke tab hasil
         self.tab_var.set("result")
@@ -813,9 +875,23 @@ class RiceAnalyzerApp:
             self._display_image(self._img_original)
         elif tab == "result" and self._img_result is not None:
             self._display_image(self._img_result)
-        elif tab == "binary" and self._img_binary is not None:
-            # Binary: convert grayscale ke RGB untuk ditampilkan
-            rgb = cv2.cvtColor(self._img_binary, cv2.COLOR_GRAY2RGB)
+        elif tab == "gray" and self._img_gray is not None:
+            rgb = cv2.cvtColor(self._img_gray, cv2.COLOR_GRAY2RGB)
+            self._display_image(rgb)
+        elif tab == "blur" and self._img_blur is not None:
+            rgb = cv2.cvtColor(self._img_blur, cv2.COLOR_GRAY2RGB)
+            self._display_image(rgb)
+        elif tab == "enhanced" and self._img_enhanced is not None:
+            rgb = cv2.cvtColor(self._img_enhanced, cv2.COLOR_GRAY2RGB)
+            self._display_image(rgb)
+        elif tab == "otsu" and self._img_otsu is not None:
+            rgb = cv2.cvtColor(self._img_otsu, cv2.COLOR_GRAY2RGB)
+            self._display_image(rgb)
+        elif tab == "morphed" and self._img_morphed is not None:
+            rgb = cv2.cvtColor(self._img_morphed, cv2.COLOR_GRAY2RGB)
+            self._display_image(rgb)
+        elif tab == "watershed" and self._img_watershed_step is not None:
+            rgb = cv2.cvtColor(self._img_watershed_step, cv2.COLOR_GRAY2RGB)
             self._display_image(rgb)
         else:
             self.status_var.set("Jalankan analisis terlebih dahulu untuk melihat tab ini.")
@@ -913,7 +989,17 @@ class RiceAnalyzerApp:
         self._img_original = None
         self._img_result   = None
         self._img_binary   = None
+        self._img_gray     = None
+        self._img_blur     = None
+        self._img_enhanced = None
+        self._img_otsu     = None
+        self._img_morphed  = None
+        self._img_watershed_step = None
         self._current_np   = None
+
+        for key in ["gray", "blur", "enhanced", "otsu", "morphed", "watershed", "result"]:
+            if key in self.tab_buttons:
+                self.tab_buttons[key].config(state="disabled")
 
         self.lbl_filename.config(text="Belum ada gambar dipilih", fg=COLOR["text_gray"])
         self.btn_analyze.config(state="disabled")
